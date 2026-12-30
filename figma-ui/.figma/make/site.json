@@ -1,0 +1,10 @@
+{
+  "description": "Helps small businesses and marketers research competitor video ads, spot underused creative angles, and plan scripts, shot lists, and video concepts.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

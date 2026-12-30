@@ -1,0 +1,12 @@
+.env
+__pycache__/
+*.pyc
+.venv/
+venv/
+figma-ui/node_modules/
+data/*.json
+data/*.xlsx
+data/*.mp4
+data/product_photo.*
+data/cache/
+data/uploads/

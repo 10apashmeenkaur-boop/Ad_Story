@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ad Studio — Competitor Ad Research &amp; Prompt Generator</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="container">
+    <nav class="top-nav">
+      <a href="/" class="nav-link active">Research &amp; Analysis</a>
+      <a href="/make-ad" class="nav-link">Make Ad</a>
+    </nav>
+    <header class="header">
+      <div class="badge">Phase 3 · Video Ad Collection</div>
+      <h1>Ad Studio</h1>
+      <p class="subtitle">
+        Confirm competitors, fetch up to 2 longest-running video ads per brand from Meta Ad Library, or upload videos manually.
+      </p>
+    </header>
+
+    <main>
+      <section class="card">
+        <h2>1. Product Details</h2>
+        <form id="product-form" enctype="multipart/form-data">
+          <div class="grid">
+            <div class="field">
+              <label for="brand">Brand Name <span class="req">*</span></label>
+              <input
+                type="text"
+                id="brand"
+                name="brand"
+                placeholder="e.g. Cadbury, Oatly, Boat"
+                required
+              />
+            </div>
+
+            <div class="field">
+              <label for="product_category">Product Category <span class="req">*</span></label>
+              <input
+                type="text"
+                id="product_category"
+                name="product_category"
+                placeholder="e.g. chocolate, wireless headphones, protein bar"
+                required
+              />
+            </div>
+
+            <div class="field">
+              <label for="country">Target Country <span class="req">*</span></label>
+              <input
+                type="text"
+                id="country"
+                name="country"
+                list="country-list"
+                placeholder="e.g. IN, US, GB"
+                value="IN"
+                required
+              />
+              <datalist id="country-list">
+                <option value="IN">India (IN)</option>
+                <option value="US">United States (US)</option>
+                <option value="GB">United Kingdom (GB)</option>
+                <option value="AE">United Arab Emirates (AE)</option>
+                <option value="SG">Singapore (SG)</option>
+                <option value="AU">Australia (AU)</option>
+                <option value="CA">Canada (CA)</option>
+                <option value="DE">Germany (DE)</option>
+              </datalist>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="product_url">Product URL <span class="req">*</span></label>
+            <input
+              type="url"
+              id="product_url"
+              name="product_url"
+              placeholder="https://example.com/product"
+              required
+            />
+          </div>
+
+          <div class="field">
+            <label for="description">Product Description <span class="req">*</span></label>
+            <textarea
+              id="description"
+              name="description"
+              rows="4"
+              placeholder="Describe what the product is, who it's for, key benefits, price point, and differentiators..."
+              required
+            ></textarea>
+          </div>
+
+          <div class="grid">
+            <div class="field">
+              <label for="photo">Product Photo <span class="req">*</span></label>
+              <input
+                type="file"
+                id="photo"
+                name="photo"
+                accept="image/*"
+                required
+              />
+              <div id="photo-preview-wrap" class="preview-wrap hidden">
+                <img id="photo-preview" alt="Product preview" />
+                <span id="photo-meta" class="meta-text"></span>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="ad_library_link">Meta Ad Library Link <span class="opt">(optional)</span></label>
+              <input
+                type="url"
+                id="ad_library_link"
+                name="ad_library_link"
+                placeholder="https://www.facebook.com/ads/library/?..."
+              />
+              <p class="hint">
+                Optional. If provided, its page ID or search term is used during ad fetching.
+              </p>
+            </div>
+          </div>
+
+          <div id="form-error" class="alert error hidden"></div>
+
+          <div class="actions">
+            <button type="submit" id="submit-btn">Find Competitors</button>
+            <button type="reset" id="reset-btn" class="secondary">Clear</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="competitors-section" class="card hidden">
+        <div class="section-head">
+          <h2>2. Confirm Competitors</h2>
+          <div class="actions inline-actions">
+            <label for="videos-per-brand" class="checkbox-label">
+              Videos/brand (2–10):
+              <input type="number" id="videos-per-brand" min="2" max="10" value="2" style="width: 72px;" />
+            </label>
+          </div>
+        </div>
+        <div id="url-warning" class="alert warning hidden"></div>
+
+        <div class="summary-box">
+          <span class="summary-label">Gemini Product Understanding</span>
+          <p id="product-summary"></p>
+        </div>
+
+        <p class="hint">Tick the competitors you want to research. Only ticked brands will be fetched, analysed, and exported.</p>
+        <div id="competitor-list" class="competitor-list"></div>
+
+        <div id="confirm-error" class="alert error hidden"></div>
+        <div id="confirm-success" class="alert success hidden"></div>
+
+        <div class="actions">
+          <button type="button" id="add-competitor-btn" class="secondary">+ Add Competitor</button>
+          <button type="button" id="confirm-btn">Confirm &amp; Save Competitors</button>
+        </div>
+      </section>
+
+      <section id="ads-section" class="card">
+        <div class="section-head">
+          <h2>3. Competitor Video Ads</h2>
+          <div class="actions inline-actions">
+            <label class="checkbox-label">
+              <input type="checkbox" id="refresh-cache" />
+              Refresh (bypass cache)
+            </label>
+            <button type="button" id="fetch-ads-btn">Fetch Video Ads</button>
+          </div>
+        </div>
+        <p class="hint">
+          Uses confirmed brands in <code>data/competitors.json</code>. Results are cached in <code>data/cache/</code> to save SerpApi searches.
+        </p>
+
+        <div id="ads-error" class="alert error hidden"></div>
+        <div id="ads-status" class="alert success hidden"></div>
+
+        <div id="brand-reports" class="brand-reports"></div>
+
+        <div class="table-wrap">
+          <table id="ads-table" class="ads-table hidden">
+            <thead>
+              <tr>
+                <th>Brand &amp; Page</th>
+                <th>Days Running</th>
+                <th>Ad Copy &amp; CTA</th>
+                <th>Video</th>
+              </tr>
+            </thead>
+            <tbody id="ads-tbody"></tbody>
+          </table>
+        </div>
+
+        <details id="rejected-details" class="rejected-details hidden">
+          <summary id="rejected-summary">Rejected Ads (0)</summary>
+          <div id="rejected-list" class="rejected-list"></div>
+        </details>
+
+        <hr class="divider" />
+
+        <h3>Manual Video Upload (Backup)</h3>
+        <p class="hint">If SerpApi returns no matching video ads for a brand, upload a competitor video directly.</p>
+        <form id="manual-upload-form" enctype="multipart/form-data">
+          <div class="grid">
+            <div class="field">
+              <label for="manual_brand">Brand Name <span class="req">*</span></label>
+              <input type="text" id="manual_brand" name="brand" placeholder="e.g. Noise" required />
+            </div>
+            <div class="field">
+              <label for="manual_days">Days Running <span class="opt">(optional)</span></label>
+              <input type="number" id="manual_days" name="days_running" min="0" value="0" />
+            </div>
+          </div>
+          <div class="grid">
+            <div class="field">
+              <label for="manual_copy">Ad Copy / Notes <span class="opt">(optional)</span></label>
+              <input type="text" id="manual_copy" name="ad_copy" placeholder="Short description or hook..." />
+            </div>
+            <div class="field">
+              <label for="manual_video">Video File <span class="req">*</span></label>
+              <input type="file" id="manual_video" name="video" accept="video/*" required />
+            </div>
+          </div>
+          <div id="upload-error" class="alert error hidden"></div>
+          <div id="upload-success" class="alert success hidden"></div>
+          <button type="submit" id="upload-btn" class="secondary">Upload Video Ad</button>
+        </form>
+      </section>
+
+      <section id="analysis-section" class="card">
+        <div class="section-head">
+          <h2>4. Video Ad Analysis</h2>
+          <div class="actions inline-actions">
+            <label class="checkbox-label">
+              <input type="checkbox" id="refresh-analysis" />
+              Re-analyse all
+            </label>
+            <button type="button" id="analyse-btn">Analyse Videos with Gemini</button>
+          </div>
+        </div>
+        <p class="hint">
+          Extracts hook, actions, voiceover, offer, and CTA for each video ad and records which Gemini model analysed it.
+        </p>
+        <div id="analysis-error" class="alert error hidden"></div>
+        <div id="analysis-status" class="alert success hidden"></div>
+        <div id="analysis-results" class="analysis-grid"></div>
+      </section>
+
+      <section id="summary-section" class="card">
+        <div class="section-head">
+          <h2>5. Brand Summary &amp; Excel Export</h2>
+          <a id="download-excel-btn" href="/export" download="ad_studio_report.xlsx" class="button-link">Download Excel (.xlsx)</a>
+        </div>
+        <p class="hint">
+          Includes <strong>Ads</strong> and <strong>Summary</strong> sheets for ticked brands only.
+        </p>
+        <div id="summary-empty" class="meta-text">No ads loaded yet.</div>
+        <div class="table-wrap">
+          <table id="summary-table" class="ads-table hidden">
+            <thead>
+              <tr>
+                <th>Brand</th>
+                <th>Ads Found</th>
+                <th>Longest-Running Ad</th>
+                <th>Language</th>
+                <th>What Happens In It</th>
+                <th>Common Hooks</th>
+                <th>Common CTAs</th>
+                <th>Common Hashtags</th>
+              </tr>
+            </thead>
+            <tbody id="summary-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="ideas-section" class="card">
+        <div class="section-head">
+          <h2>6. Ideas, Chat &amp; 9:16 Video Prompt</h2>
+          <button type="button" id="generate-ideas-btn">Generate 3 Ideas</button>
+        </div>
+        <p class="hint">
+          Uses only ticked brands' analysed ads and your product details.
+        </p>
+
+        <div id="ideas-error" class="alert error hidden"></div>
+        <div id="ideas-list" class="ideas-grid"></div>
+
+        <div id="chat-panel" class="chat-panel hidden">
+          <div class="grid">
+            <div class="field">
+              <label for="chat-mode">Creative Mode</label>
+              <select id="chat-mode">
+                <option value="inspired_by">Inspired by</option>
+                <option value="same_structure">Same structure with my content</option>
+                <option value="own_ideas">Add my own ideas</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="chat-history" class="chat-history"></div>
+
+          <div class="chat-input-row">
+            <input
+              type="text"
+              id="chat-input"
+              placeholder="Refine offer, audience, language, or add your own ideas..."
+            />
+            <button type="button" id="chat-send-btn">Send</button>
+            <button type="button" id="approve-btn" class="approve-btn">Approve</button>
+          </div>
+          <div id="chat-error" class="alert error hidden"></div>
+        </div>
+
+        <div id="approved-panel" class="approved-panel hidden">
+          <div class="section-head">
+            <h3>Final Approved 9:16 (8s) Package</h3>
+            <div class="actions inline-actions">
+              <button type="button" id="copy-prompt-btn" class="secondary small-btn">Copy Prompt</button>
+              <button type="button" id="copy-all-btn" class="secondary small-btn">Copy All</button>
+              <button type="button" id="download-prompt-btn" class="small-btn">Download (.txt)</button>
+            </div>
+          </div>
+          <div id="approved-content"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

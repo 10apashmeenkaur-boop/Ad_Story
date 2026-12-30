@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ad Studio — Make Ad (Veo Prompt Builder)</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="container container-wide">
+    <nav class="top-nav">
+      <a href="/" class="nav-link">Research &amp; Analysis</a>
+      <a href="/make-ad" class="nav-link active">Make Ad</a>
+    </nav>
+
+    <header class="header">
+      <div class="badge">Target: Veo (manual copy)</div>
+      <h1>Make Ad</h1>
+      <p class="subtitle">
+        Reuses your saved product details, photo, and ticked competitor analyses. Answer one question at a time to build your Veo prompt.
+      </p>
+    </header>
+
+    <div class="make-ad-layout">
+      <aside class="side-panel">
+        <section class="card">
+          <div class="section-head">
+            <h2>Saved Product</h2>
+            <label class="secondary small-btn upload-inline-btn">
+              Replace Photo
+              <input type="file" id="replace-photo-input" accept="image/*" class="hidden" />
+            </label>
+          </div>
+          <div id="saved-product-box" class="saved-product-box">
+            <img id="saved-product-img" class="saved-product-img hidden" alt="Saved product" />
+            <div>
+              <strong id="saved-product-brand">Loading...</strong>
+              <div id="saved-product-cat" class="meta-text"></div>
+              <div id="saved-product-desc" class="meta-text"></div>
+            </div>
+          </div>
+          <div id="photo-status" class="meta-text"></div>
+        </section>
+
+        <section class="card">
+          <h2>Competitor Inspiration</h2>
+          <p class="hint">Click any ad below to use its structure as inspiration (only ticked brands).</p>
+          <div id="inspiration-list" class="inspiration-list"></div>
+        </section>
+      </aside>
+
+      <main class="main-panel">
+        <section class="card">
+          <div class="section-head">
+            <h2>Video Generation Settings</h2>
+            <button type="button" id="reset-chat-btn" class="secondary small-btn">New Ad Chat</button>
+          </div>
+          <div class="settings-grid">
+            <div class="field">
+              <label for="aspect-ratio">Aspect Ratio</label>
+              <select id="aspect-ratio">
+                <option value="9:16" selected>9:16 (Vertical / Reels / Shorts)</option>
+                <option value="16:9">16:9 (Landscape / YouTube)</option>
+                <option value="1:1">1:1 (Square)</option>
+                <option value="4:5">4:5 (Portrait Feed)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="duration-seconds">Duration (seconds)</label>
+              <select id="duration-seconds">
+                <option value="5">5 seconds</option>
+                <option value="6">6 seconds</option>
+                <option value="8" selected>8 seconds</option>
+                <option value="10">10 seconds</option>
+                <option value="15">15 seconds</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="visual-style">Visual Style</label>
+              <select id="visual-style">
+                <option value="UGC Handheld" selected>UGC Handheld</option>
+                <option value="Studio Product Demo">Studio Product Demo</option>
+                <option value="Cinematic">Cinematic</option>
+                <option value="Fast-Cut / Dynamic">Fast-Cut / Dynamic</option>
+                <option value="ASMR Close-Up">ASMR Close-Up</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="audio-mode">Audio / Voice</label>
+              <select id="audio-mode">
+                <option value="Voiceover + SFX" selected>Voiceover + SFX</option>
+                <option value="On-Screen Text + Music">On-Screen Text + Music</option>
+                <option value="ASMR / Natural Sound">ASMR / Natural Sound</option>
+                <option value="Direct to Camera">Direct to Camera</option>
+              </select>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="section-head">
+            <h2>Ad Builder Chat</h2>
+            <span class="pill">Target: Veo (manual copy)</span>
+          </div>
+
+          <div id="make-chat-history" class="chat-history"></div>
+
+          <div id="tap-options" class="tap-options"></div>
+
+          <div class="chat-input-row">
+            <input
+              type="text"
+              id="make-chat-input"
+              placeholder="Type your answer, paste your script, or request changes..."
+            />
+            <button type="button" id="make-send-btn">Send</button>
+            <button type="button" id="make-approve-btn" class="approve-btn hidden">Approve</button>
+          </div>
+          <div id="make-chat-error" class="alert error hidden"></div>
+        </section>
+
+        <section id="draft-card" class="card hidden">
+          <div class="section-head">
+            <h2 id="draft-title">Draft Script &amp; Veo Prompt</h2>
+            <span id="draft-model-pill" class="pill"></span>
+          </div>
+          <div id="draft-body"></div>
+
+          <div id="veo-copy-box" class="approved-panel hidden">
+            <div class="section-head">
+              <h3>Copy for Veo</h3>
+              <button type="button" id="copy-veo-btn" class="small-btn">Copy for Veo</button>
+            </div>
+            <div class="alert warning">
+              Target: Veo (manual copy) — Attach your saved product photo in Veo as the image reference.
+            </div>
+            <pre id="veo-final-block"></pre>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <script src="/static/make-ad.js"></script>
+</body>
+</html>
