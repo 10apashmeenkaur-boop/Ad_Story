@@ -1,5 +1,6 @@
 """Excel export (Ads and Summary sheets) using openpyxl."""
 
+import os
 import re
 from collections import Counter
 from pathlib import Path
@@ -9,7 +10,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
 BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = BASE_DIR / "data"
+DATA_DIR = Path("/tmp/ad_studio_data") if os.getenv("VERCEL") else (BASE_DIR / "data")
 DATA_DIR.mkdir(exist_ok=True)
 
 ADS_COLUMNS = [

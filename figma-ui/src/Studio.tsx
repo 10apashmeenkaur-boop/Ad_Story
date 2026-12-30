@@ -10,7 +10,7 @@ const field = 'mt-1 min-h-10 w-full min-w-0 rounded-xl border border-line bg-[#f
 
 type Competitor = { brand: string; reason: string; selected: boolean; page_ids?: string[] }
 type ReturnedPage = { page_id: string; page_name: string; ad_count: number; sample_ad?: { ad_copy?: string; details_link?: string } }
-type BrandReport = { brand: string; status: string; query_used: string; from_cache: boolean; raw_count: number; kept_count: number; matched_pages: { page_id: string; page_name: string }[]; returned_pages: ReturnedPage[]; error?: string | null }
+type BrandReport = { brand: string; status: string; query_used: string; from_cache: boolean; raw_count: number; kept_count: number; matched_pages: { page_id: string; page_name: string }[]; returned_pages: ReturnedPage[]; decision_note?: string; error?: string | null }
 type AdItem = { id: string; brand: string; page_name: string; start_date: string; days_running: number; video_url: string; preview_image?: string | null; ad_copy: string; cta: string; details_link: string; page_likes?: number | null; impressions?: unknown; source: string; relevance?: { is_relevant: string; reason: string }; analysis?: Record<string, string>; analysis_error?: string }
 type SummaryRow = { brand: string; ads_found: number; longest_running_ad: string; language: string; what_happens: string; common_hooks: string; common_ctas: string; common_hashtags: string }
 
@@ -67,6 +67,7 @@ export function Studio() {
   const [adsMsg, setAdsMsg] = useState('')
   const [adsErr, setAdsErr] = useState('')
   const [pageTicks, setPageTicks] = useState<Record<string, string[]>>({})
+  const [brandLinks, setBrandLinks] = useState<Record<string, string>>({})
 
   // Manual upload
   const [manualBrand, setManualBrand] = useState('')
@@ -508,8 +509,9 @@ export function Studio() {
                   <strong>{rep.brand}</strong>
                   <span className="text-muted">Kept {rep.kept_count} of {rep.raw_count}</span>
                 </div>
+                {rep.decision_note && <p className="text-muted">{rep.decision_note}</p>}
                 {rep.error && <p className="text-[#8a3922]">{rep.error}</p>}
-                {rep.returned_pages?.length > 0 && (
+                {rep.returned_pages?.length > 0 ? (
                   <div className="space-y-1.5 border-t border-line pt-2">
                     <p className="font-semibold">Tick official advertiser page(s):</p>
                     <div className="space-y-1">
@@ -530,6 +532,42 @@ export function Studio() {
                       })}
                     </div>
                     <button type="button" className={secondary} onClick={() => void handleSavePages(rep.brand)}>Save Selected Pages &amp; Find Ads</button>
+                  </div>
+                ) : rep.kept_count === 0 && (
+                  <div className="space-y-2 border-t border-line pt-2">
+                    <p className="text-muted">No official Meta page matched <strong>{rep.brand}</strong>. Paste their Ad Library link or upload a video below:</p>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        className={`${field} !mt-0 flex-1`}
+                        type="url"
+                        placeholder="https://www.facebook.com/ads/library/?...&view_all_page_id=..."
+                        value={brandLinks[rep.brand] || ''}
+                        onChange={e => setBrandLinks({ ...brandLinks, [rep.brand]: e.target.value })}
+                      />
+                      <button
+                        type="button"
+                        className={secondary}
+                        onClick={async () => {
+                          const link = (brandLinks[rep.brand] || '').trim()
+                          if (!link) return
+                          setAdsLoading(true)
+                          try {
+                            await apiJson('/ads/brand', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ brand: rep.brand, ad_library_link: link }),
+                            })
+                            await refreshSavedState()
+                          } catch (err) {
+                            setAdsErr(err instanceof Error ? err.message : 'Could not fetch from link')
+                          } finally {
+                            setAdsLoading(false)
+                          }
+                        }}
+                      >
+                        Use Link
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>

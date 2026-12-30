@@ -1,4 +1,6 @@
 import json
+import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -33,8 +35,8 @@ BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 STATIC_DIR = BASE_DIR / "static"
 DIST_DIR = BASE_DIR / "figma-ui" / "dist"
-DATA_DIR = BASE_DIR / "data"
-DATA_DIR.mkdir(exist_ok=True)
+DATA_DIR = Path("/tmp/ad_studio_data") if os.getenv("VERCEL") else (BASE_DIR / "data")
+DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(title="Ad Studio", version="0.4.0")
 
@@ -346,21 +348,25 @@ def fetch_ads(refresh: bool = False):
         product_context = json.loads(comp_path.read_text(encoding="utf-8")).get("product")
 
     all_ads = result.get("ads", [])
-    if product_category and all_ads:
-        for ad in all_ads:
-            if ad.get("relevance_override"):
-                continue
-            if not ad.get("relevance") or refresh:
-                try:
-                    ad["relevance"] = check_ad_relevance(
-                        ad, product_category=product_category, product_context=product_context
-                    )
-                except Exception as exc:
-                    ad["relevance"] = {
-                        "is_relevant": "yes",
-                        "reason": f"Relevance check failed ({exc}); kept by default.",
-                        "model_used": "error",
-                    }
+    to_check = [
+        ad for ad in all_ads
+        if product_category and not ad.get("relevance_override") and (not ad.get("relevance") or refresh)
+    ]
+    if to_check:
+        def _check_one(ad_item: dict) -> None:
+            try:
+                ad_item["relevance"] = check_ad_relevance(
+                    ad_item, product_category=product_category, product_context=product_context
+                )
+            except Exception as exc:
+                ad_item["relevance"] = {
+                    "is_relevant": "yes",
+                    "reason": f"Relevance check failed ({exc}); kept by default.",
+                    "model_used": "error",
+                }
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(_check_one, to_check))
         (DATA_DIR / "ads.json").write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
 
     kept = [a for a in all_ads if _is_ad_kept(a)]
@@ -566,6 +572,7 @@ def analyse_ads(refresh: bool = False, limit: int | None = None):
     if comp_path.exists():
         product_context = json.loads(comp_path.read_text(encoding="utf-8")).get("product")
 
+    to_analyse = []
     analysed_count = 0
     failed_count = 0
     processed = 0
@@ -575,16 +582,26 @@ def analyse_ads(refresh: bool = False, limit: int | None = None):
             break
         if has_complete_analysis(ad) and not refresh:
             analysed_count += 1
-            processed += 1
-            continue
-        try:
-            ad["analysis"] = analyse_video_ad(ad, product_context=product_context)
-            ad.pop("analysis_error", None)
-            analysed_count += 1
-        except Exception as exc:
-            ad["analysis_error"] = str(exc)
-            failed_count += 1
+        else:
+            to_analyse.append(ad)
         processed += 1
+
+    if to_analyse:
+        def _analyse_one(ad_item: dict) -> bool:
+            try:
+                ad_item["analysis"] = analyse_video_ad(ad_item, product_context=product_context)
+                ad_item.pop("analysis_error", None)
+                return True
+            except Exception as exc:
+                ad_item["analysis_error"] = str(exc)
+                return False
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for ok in pool.map(_analyse_one, to_analyse):
+                if ok:
+                    analysed_count += 1
+                else:
+                    failed_count += 1
 
     ads_data["analysed_at"] = datetime.now(timezone.utc).isoformat()
     ads_path.write_text(json.dumps(ads_data, indent=2, ensure_ascii=False), encoding="utf-8")

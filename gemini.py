@@ -17,8 +17,14 @@ from pydantic import BaseModel, Field
 ENV_PATH = Path(__file__).resolve().parent / ".env"
 load_dotenv(ENV_PATH)
 
-GEMINI_MODEL = "gemini-3.8-flash"
-FALLBACK_MODELS = [GEMINI_MODEL, "gemini-3.5-flash-lite"]
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+FALLBACK_MODELS = [
+    GEMINI_MODEL,
+    "gemini-3.7-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
+    "gemini-3.1-flash-lite",
+]
 MAX_URL_TEXT_CHARS = 4000
 
 
@@ -75,6 +81,14 @@ class ApprovedVideoPlan(BaseModel):
     video_prompt: str = Field(
         description="Detailed 9:16, 8-second video generation prompt referencing the user's product photo"
     )
+
+
+class PageDecision(BaseModel):
+    selected_page_ids: list[str] = Field(
+        default_factory=list,
+        description="Page IDs that genuinely belong to the target brand's official advertiser page(s)",
+    )
+    reason: str = Field(description="One-sentence explanation of which page was chosen or why none matched")
 
 
 class MakeAdDraft(BaseModel):
@@ -241,7 +255,8 @@ def _load_video_bytes(video_url: str) -> tuple[bytes, str]:
     """Load video bytes from local /uploads/ path or remote http(s) URL."""
     base_dir = Path(__file__).resolve().parent
     if video_url.startswith("/uploads/"):
-        local_path = base_dir / "data" / video_url.lstrip("/")
+        data_root = Path("/tmp/ad_studio_data") if os.getenv("VERCEL") else (base_dir / "data")
+        local_path = data_root / video_url.lstrip("/")
         if not local_path.exists():
             raise FileNotFoundError(f"Uploaded video not found: {local_path.name}")
         return local_path.read_bytes(), "video/mp4"
@@ -674,10 +689,13 @@ def generate_make_ad_draft(
         "- Invent NO product claims, ingredients, prices, or offers not confirmed by the user.\n"
         "- Copy NO competitor brand names, exact lines, or copyrighted music.\n"
         "- Make NO fake impressions or 'best ad' claims (we only know days running).\n"
-        "- Target is Veo (manual copy): write one self-contained 'veo_prompt' that specifies "
-        f"aspect ratio {aspect_ratio}, duration {duration} seconds, camera/lighting/motion, "
-        f"style ({visual_style}), audio ({audio_mode}), and explicitly instructs Veo to use "
-        "the attached product photo as the exact product reference.\n\n"
+        "- Target is Veo (manual copy): write ONE rich, highly detailed, self-contained 'veo_prompt' "
+        f"(at least 120-180 words) for aspect ratio {aspect_ratio}, duration {duration} seconds, "
+        f"style ({visual_style}), audio ({audio_mode}). Include ALL of the following in 'veo_prompt':\n"
+        "  1. Subject details: exact age, approximate height/build, hair, wardrobe, facial expression, and natural hand/body posture (or detailed hand/surface staging if no person).\n"
+        "  2. Detailed background & setting: specific room/environment, foreground & background props, surface textures, shallow depth of field, time of day, and lighting (key light, rim light, shadows).\n"
+        "  3. Second-by-second camera & action beats summing to the exact duration (camera angle, lens feel, movement, product reveal, and explicit instruction to use the attached product photo as the exact product reference).\n"
+        "  4. Script / Voiceover / Audio & On-screen text: exact spoken line or ASMR/SFX cues and clean on-screen CTA text.\n\n"
         f"Product Details:\n{json.dumps(product, indent=2, ensure_ascii=False)}\n\n"
         f"User Brief Answers:\n{json.dumps(answers, indent=2, ensure_ascii=False)}\n\n"
         f"Video Platform Settings:\n{json.dumps(video_settings, indent=2, ensure_ascii=False)}\n\n"
@@ -711,6 +729,58 @@ def generate_make_ad_draft(
     res = parsed.model_dump()
     res["model_used"] = model_used
     return res
+
+
+def pick_official_pages_with_llm(
+    brand: str,
+    product_category: str,
+    country: str,
+    returned_pages: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Use Gemini as a decision engine to pick official brand page_id(s) from Meta Ad Library results."""
+    if not returned_pages:
+        return {"selected_page_ids": [], "reason": "No advertiser pages returned."}
+
+    client = _get_client()
+    candidates = [
+        {
+            "page_id": p.get("page_id"),
+            "page_name": p.get("page_name"),
+            "ad_count": p.get("ad_count"),
+            "sample_ad_copy": ((p.get("sample_ad") or {}).get("ad_copy") or "")[:180],
+        }
+        for p in returned_pages[:15]
+    ]
+
+    prompt = (
+        "You are an ad-operations decision engine.\n"
+        f"Target Brand: {brand}\n"
+        f"Product Category: {product_category or 'general'}\n"
+        f"Country: {country}\n\n"
+        "From the Meta Ad Library advertiser pages below, select ONLY the page_id(s) that are the "
+        "official brand page(s) for the Target Brand (e.g. 'GoBoult' for 'Boult Audio', 'Plum' for 'Plum Goodness', "
+        "'The Derma Co.' for 'The Derma Co', 'Minimalist' for 'Minimalist').\n"
+        "REJECT resellers, marts, stores, agencies, or unrelated brands (e.g. 'Plum ProExteriors', 'Adobe Video', 'Spotify').\n"
+        "If none of the candidates are the official brand page, return an empty list.\n\n"
+        f"Candidates:\n{json.dumps(candidates, indent=2, ensure_ascii=False)}"
+    )
+
+    response, _ = _generate_with_retry(
+        client=client,
+        contents=[prompt],
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=PageDecision,
+            temperature=0.1,
+        ),
+    )
+    if not response.text:
+        return {"selected_page_ids": [], "reason": "Decision engine returned empty response."}
+
+    parsed = PageDecision.model_validate(json.loads(response.text))
+    valid_ids = {str(p.get("page_id")) for p in returned_pages if p.get("page_id")}
+    chosen = [pid for pid in parsed.selected_page_ids if pid in valid_ids]
+    return {"selected_page_ids": chosen, "reason": parsed.reason}
 
 
 def generate_viral_prompt_from_research(
@@ -756,9 +826,13 @@ def generate_viral_prompt_from_research(
         "STRICT RULES:\n"
         "- Invent NO unverified product claims, ingredients, or discounts.\n"
         "- Copy NO competitor brand names, exact lines, or copyrighted music.\n"
-        f"- Target is Veo (manual copy): output one self-contained 'veo_prompt' for {aspect_ratio}, "
-        f"{duration} seconds, {visual_style} style, {audio_mode} audio, explicitly instructing Veo to use "
-        "the attached product photo as the exact visual product reference.\n\n"
+        f"- Target is Veo (manual copy): output ONE rich, highly detailed, self-contained 'veo_prompt' "
+        f"(at least 120-180 words) for {aspect_ratio}, {duration} seconds, {visual_style} style, {audio_mode} audio. "
+        "Include ALL of the following inside 'veo_prompt':\n"
+        "  1. Subject details: exact age, approximate height/build, hair, wardrobe, expression, and natural posture/hand movement (or detailed hand/surface staging if no person).\n"
+        "  2. Detailed background & lighting: exact location/room, background props, surface textures, depth of field, time of day, and lighting setup.\n"
+        "  3. Second-by-second camera & action beats summing to the exact duration, with explicit instruction to match the attached product photo as the exact product reference.\n"
+        "  4. Script / Voiceover / Audio & On-screen text: exact spoken line or ASMR/SFX cues and clean on-screen CTA.\n\n"
         f"Product Details:\n{json.dumps(product, indent=2, ensure_ascii=False)}\n\n"
         f"Personalized User Notes / Direction:\n{personal_notes.strip() or '(none provided — use best judgment from product details)'}\n\n"
         f"All Analysed Competitor Ads:\n{json.dumps(research_items, indent=2, ensure_ascii=False)}\n"
@@ -784,3 +858,55 @@ def generate_viral_prompt_from_research(
     res = parsed.model_dump()
     res["model_used"] = model_used
     return res
+
+
+def pick_official_pages_with_llm(
+    brand: str,
+    product_category: str,
+    country: str,
+    returned_pages: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Use Gemini as a decision engine to pick official brand page_id(s) from Meta Ad Library results."""
+    if not returned_pages:
+        return {"selected_page_ids": [], "reason": "No advertiser pages returned."}
+
+    client = _get_client()
+    candidates = [
+        {
+            "page_id": p.get("page_id"),
+            "page_name": p.get("page_name"),
+            "ad_count": p.get("ad_count"),
+            "sample_ad_copy": ((p.get("sample_ad") or {}).get("ad_copy") or "")[:180],
+        }
+        for p in returned_pages[:15]
+    ]
+
+    prompt = (
+        "You are an ad-operations decision engine.\n"
+        f"Target Brand: {brand}\n"
+        f"Product Category: {product_category or 'general'}\n"
+        f"Country: {country}\n\n"
+        "From the Meta Ad Library advertiser pages below, select ONLY the page_id(s) that are the "
+        "official brand page(s) for the Target Brand (e.g. 'GoBoult' for 'Boult Audio', 'Plum' for 'Plum Goodness', "
+        "'The Derma Co.' for 'The Derma Co', 'Minimalist' for 'Minimalist').\n"
+        "REJECT resellers, marts, stores, agencies, or unrelated brands (e.g. 'Plum ProExteriors', 'Adobe Video', 'Spotify').\n"
+        "If none of the candidates are the official brand page, return an empty list.\n\n"
+        f"Candidates:\n{json.dumps(candidates, indent=2, ensure_ascii=False)}"
+    )
+
+    response, _ = _generate_with_retry(
+        client=client,
+        contents=[prompt],
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=PageDecision,
+            temperature=0.1,
+        ),
+    )
+    if not response.text:
+        return {"selected_page_ids": [], "reason": "Decision engine returned empty response."}
+
+    parsed = PageDecision.model_validate(json.loads(response.text))
+    valid_ids = {str(p.get("page_id")) for p in returned_pages if p.get("page_id")}
+    chosen = [pid for pid in parsed.selected_page_ids if pid in valid_ids]
+    return {"selected_page_ids": chosen, "reason": parsed.reason}

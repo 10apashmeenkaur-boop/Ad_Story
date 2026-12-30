@@ -11,9 +11,11 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 from dotenv import load_dotenv
 
+from gemini import pick_official_pages_with_llm
+
 BASE_DIR = Path(__file__).resolve().parent
 ENV_PATH = BASE_DIR / ".env"
-DATA_DIR = BASE_DIR / "data"
+DATA_DIR = Path("/tmp/ad_studio_data") if os.getenv("VERCEL") else (BASE_DIR / "data")
 CACHE_DIR = DATA_DIR / "cache"
 UPLOADS_DIR = DATA_DIR / "uploads"
 
@@ -355,14 +357,14 @@ def collect_ads_for_confirmed_competitors(refresh: bool = False) -> dict[str, An
             saved_page_ids = [link_info["view_all_page_id"]]
 
         if saved_page_ids:
-            # Fetch by each saved page_id + product_category as q
+            # Fetch by each saved page_id without q (SerpApi ignores page_id when q is also passed)
             combined_raw: list[dict[str, Any]] = []
             any_cached = True
             errors: list[str] = []
             for pid in saved_page_ids:
                 try:
                     raw_json, from_cache = fetch_serpapi_ads(
-                        query=product_category,
+                        query="",
                         country=country,
                         page_id=pid,
                         refresh=refresh,
@@ -370,19 +372,7 @@ def collect_ads_for_confirmed_competitors(refresh: bool = False) -> dict[str, An
                     if not from_cache:
                         searches_used += 1
                         any_cached = False
-                    ads_for_pid = raw_json.get("ads") or []
-                    if not ads_for_pid and product_category:
-                        raw_json, from_cache_fb = fetch_serpapi_ads(
-                            query="",
-                            country=country,
-                            page_id=pid,
-                            refresh=refresh,
-                        )
-                        if not from_cache_fb:
-                            searches_used += 1
-                            any_cached = False
-                        ads_for_pid = raw_json.get("ads") or []
-                    combined_raw.extend(ads_for_pid)
+                    combined_raw.extend(raw_json.get("ads") or [])
                 except Exception as exc:
                     errors.append(f"page {pid}: {exc}")
 
@@ -417,7 +407,7 @@ def collect_ads_for_confirmed_competitors(refresh: bool = False) -> dict[str, An
                 }
             )
         else:
-            # No page_ids saved yet: search by brand name and return pages with sample ads for user to tick
+            # No page_ids saved yet: search by brand name, then run LLM decision engine to auto-pick official pages
             search_query = link_info.get("q") if (idx == 0 and link_info.get("q")) else brand
             try:
                 raw_json, from_cache = fetch_serpapi_ads(
@@ -429,20 +419,70 @@ def collect_ads_for_confirmed_competitors(refresh: bool = False) -> dict[str, An
                 if not from_cache:
                     searches_used += 1
                 raw_ads = raw_json.get("ads") or []
-                returned_pages = _summarize_returned_pages(raw_ads)
-                brand_reports.append(
-                    {
-                        "brand": brand,
-                        "status": "needs_page_selection",
-                        "query_used": search_query,
-                        "from_cache": from_cache,
-                        "raw_count": len(raw_ads),
-                        "kept_count": 0,
-                        "matched_pages": [],
-                        "returned_pages": returned_pages,
-                        "error": None,
-                    }
+                all_returned = _summarize_returned_pages(raw_ads)
+                decision = pick_official_pages_with_llm(
+                    brand=brand,
+                    product_category=product_category,
+                    country=country,
+                    returned_pages=all_returned,
                 )
+                chosen_ids = decision.get("selected_page_ids") or []
+                decision_note = decision.get("reason") or ""
+
+                if chosen_ids:
+                    # Persist chosen page_ids and immediately fetch their video ads so the flow just runs
+                    comp["page_ids"] = chosen_ids
+                    comp_path.write_text(json.dumps(comp_data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+                    combined_raw_picked: list[dict[str, Any]] = []
+                    for pid in chosen_ids:
+                        p_json, p_cached = fetch_serpapi_ads(
+                            query="",
+                            country=country,
+                            page_id=pid,
+                            refresh=refresh,
+                        )
+                        if not p_cached:
+                            searches_used += 1
+                        combined_raw_picked.extend(p_json.get("ads") or [])
+
+                    kept_ads, matched_pages = filter_and_rank_ads(
+                        raw_ads=combined_raw_picked,
+                        brand=brand,
+                        allowed_page_ids=set(chosen_ids),
+                        max_per_brand=videos_per_brand,
+                    )
+                    all_ads.extend(kept_ads)
+                    brand_reports.append(
+                        {
+                            "brand": brand,
+                            "status": "auto_picked_by_llm",
+                            "query_used": f"page_ids={','.join(chosen_ids)}",
+                            "from_cache": from_cache,
+                            "raw_count": len(combined_raw_picked),
+                            "kept_count": len(kept_ads),
+                            "matched_pages": matched_pages,
+                            "returned_pages": [],
+                            "decision_note": decision_note,
+                            "error": None,
+                        }
+                    )
+                else:
+                    returned_pages = plausible_brand_pages(raw_ads, brand, max_pages=3)
+                    brand_reports.append(
+                        {
+                            "brand": brand,
+                            "status": "needs_page_selection",
+                            "query_used": search_query,
+                            "from_cache": from_cache,
+                            "raw_count": len(raw_ads),
+                            "kept_count": 0,
+                            "matched_pages": [],
+                            "returned_pages": returned_pages,
+                            "decision_note": decision_note,
+                            "error": None,
+                        }
+                    )
             except Exception as exc:
                 brand_reports.append(
                     {
@@ -454,6 +494,7 @@ def collect_ads_for_confirmed_competitors(refresh: bool = False) -> dict[str, An
                         "kept_count": 0,
                         "matched_pages": [],
                         "returned_pages": [],
+                        "decision_note": "",
                         "error": str(exc),
                     }
                 )
@@ -528,20 +569,12 @@ def find_ads_for_single_brand(
 
     if chosen_pid:
         raw_json, _ = fetch_serpapi_ads(
-            query=product_category,
+            query="",
             country=country,
             page_id=chosen_pid,
             refresh=refresh,
         )
         raw_ads = raw_json.get("ads") or []
-        if not raw_ads and product_category:
-            raw_json, _ = fetch_serpapi_ads(
-                query="",
-                country=country,
-                page_id=chosen_pid,
-                refresh=refresh,
-            )
-            raw_ads = raw_json.get("ads") or []
 
         kept_ads, _ = filter_and_rank_ads(
             raw_ads=raw_ads,
